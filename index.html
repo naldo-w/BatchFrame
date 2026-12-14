@@ -646,8 +646,13 @@ const PHOTO1 = {
   portrait:  { x: 767, y: 246,  w: 1346, h: 2388 },
 };
 
-const SIG_W     = 1194;
-const SIG_H     = 106;
+// Signature alignment (master 2880px space):
+//   · horizontally centered at 25% / 75% of the CROP 04 content box
+//   · 45px from the outer frame edge (top / bottom), measured to the
+//     text cap-line (top) or baseline (bottom) — leading-trim: both; text-edge: cap;
+const SIG_EDGE_GAP = 45;
+const SIG_FRAC_L   = 0.25;
+const SIG_FRAC_R   = 0.75;
 const FONT_SIZE = 22.9895;
 const LETTER_SP = FONT_SIZE * 0.3;
 const SIGNATURE_FONT = `200 ${FONT_SIZE}px "Anybody", sans-serif`;
@@ -1226,38 +1231,45 @@ function buildMaster(img, ph, pos, rawSig, isPortrait, view) {
 // ── Signature ─────────────────────────────────────────────────────────────────
 function drawSig(ctx, ph, pos, rawSig, isPortrait) {
   const sig = rawSig.toUpperCase();
+  const p = String(pos || 'br');
   ctx.save();
   ctx.globalAlpha   = 0.5;
   ctx.fontStretch   = '150%';
   ctx.font          = SIGNATURE_FONT;
   ctx.letterSpacing = `${LETTER_SP.toFixed(3)}px`;
   ctx.fillStyle     = '#fff';
-  ctx.textBaseline  = 'middle';
+  ctx.textBaseline  = 'alphabetic';
   ctx.textAlign     = 'center';
 
+  // Cap height of the (uppercased) signature — used so the 45px gap is
+  // measured to the cap-line / baseline (text-edge: cap; leading-trim: both).
+  const cap = ctx.measureText(sig).actualBoundingBoxAscent || FONT_SIZE * 0.72;
+
   if (isPortrait) {
-    let tx, ty;
-    switch (pos) {
-      case 'tl': tx = ph.x;                ty = ph.y + SIG_W;  break;
-      case 'tr': tx = ph.x + ph.w - SIG_H; ty = ph.y + SIG_W;  break;
-      case 'bl': tx = ph.x;                ty = ph.y + ph.h;    break;
-      case 'br': tx = ph.x + ph.w - SIG_H; ty = ph.y + ph.h;   break;
-      default:   tx = ph.x + ph.w - SIG_H; ty = ph.y + ph.h;
-    }
-    ctx.translate(tx, ty);
+    // Signature runs vertically (-90°) along a side edge.
+    // t/b → reading-center at 25% / 75% of height; l/r → left / right frame edge.
+    const topAnchor = p.startsWith('t');
+    const leftEdge  = p.endsWith('l');
+    const centerY   = ph.y + (topAnchor ? SIG_FRAC_L : SIG_FRAC_R) * ph.h;
+    const px = ph.x;
+    // Pivot: translate then rotate -90°; local x runs upward, local y toward interior.
+    ctx.translate(px, centerY);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText(sig, SIG_W / 2, SIG_H / 2);
+    // leftEdge: cap-line SIG_EDGE_GAP from left frame; else baseline that far from right frame.
+    const ly = leftEdge
+      ? SIG_EDGE_GAP + cap
+      : ph.w - SIG_EDGE_GAP;
+    ctx.fillText(sig, 0, ly);
   } else {
-    const sw = Math.min(SIG_W, ph.w);
-    let sx, sy;
-    switch (pos) {
-      case 'tl': sx = ph.x;              sy = ph.y;                break;
-      case 'tr': sx = ph.x + ph.w - sw;  sy = ph.y;                break;
-      case 'bl': sx = ph.x;              sy = ph.y + ph.h - SIG_H;  break;
-      case 'br': sx = ph.x + ph.w - sw;  sy = ph.y + ph.h - SIG_H;  break;
-      default:   sx = ph.x + ph.w - sw;  sy = ph.y + ph.h - SIG_H;
-    }
-    ctx.fillText(sig, sx + sw / 2, sy + SIG_H / 2);
+    // Signature reads horizontally; center at 25% / 75% of width.
+    const topAnchor = p.startsWith('t');
+    const leftHalf  = p.endsWith('l');
+    const cx = ph.x + (leftHalf ? SIG_FRAC_L : SIG_FRAC_R) * ph.w;
+    // topAnchor: cap-line SIG_EDGE_GAP below top frame; else baseline that far above bottom frame.
+    const by = topAnchor
+      ? ph.y + SIG_EDGE_GAP + cap
+      : ph.y + ph.h - SIG_EDGE_GAP;
+    ctx.fillText(sig, cx, by);
   }
   ctx.letterSpacing = '0px';
   ctx.restore();
