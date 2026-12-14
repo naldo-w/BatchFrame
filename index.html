@@ -177,6 +177,12 @@ a.lbl:hover{color:var(--accent);transform:translateY(-1px)}
 .minigrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .orient-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .transform-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ratio-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.angle-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 10px;margin-top:8px}
+.angle-row input{grid-column:1 / -1;width:100%;accent-color:var(--accent)}
+.angle-val{font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;color:var(--ink-2);background:none;border:0;padding:0;cursor:pointer;justify-self:end}
+.angle-val:hover{color:var(--ink)}
+.angle-lbl{font-family:var(--font-mono);font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-2)}
 .pos-btn,.o1-btn,.ratio-btn,.transform-btn{font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);background:transparent;border:1px solid var(--line-strong);height:var(--ctl-h);padding:0 4px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-align:center;line-height:1;transition:background .14s ease,color .14s ease,border-color .14s ease}
 .pos-btn:hover,.o1-btn:hover,.ratio-btn:hover,.transform-btn:hover{color:var(--ink);border-color:var(--ink)}
 .pos-btn.on,.o1-btn.on,.ratio-btn.on,.transform-btn.on{background:var(--accent);border:1px solid var(--line-strong);color:var(--accent-ink)}
@@ -216,8 +222,6 @@ a.lbl:hover{color:var(--accent);transform:translateY(-1px)}
 .col-frame[data-output-index="3"]{align-items:center;justify-content:center}
 .col-frame[data-output-index="3"] .cap{width:100%}
 .c4-cv{aspect-ratio:auto!important;width:100%;height:auto;align-self:center}
-.c4-cv.portrait{width:56.25%}
-.c4-cv.portrait.ratio-3-2{width:66.6667%}
 
 /* ── Empty state ──────────────────────────── */
 .empty{margin:36px 0;flex:1;display:grid;place-items:center;border:1px solid var(--line)}
@@ -481,16 +485,20 @@ class Component extends DCLogic {
 // ── Design constants @ 2880×2880 ──────────────────────────
     const C = 2880;
     const PREVIEW_SZ = 720;
-    const PHOTO_FRAMES = {
-      '16:9': {
-        landscape: { x: 246, y: 767, w: 2388, h: 1346 },
-        portrait:  { x: 767, y: 246, w: 1346, h: 2388 },
-      },
-      '3:2': {
-        landscape: { x: 246, y: 644, w: 2388, h: 1592 },
-        portrait:  { x: 644, y: 246, w: 1592, h: 2388 },
-      },
-    };
+    // long:short. Orientation (Land/Port) decides which side is long.
+    const RATIOS = ['1:1', '5:4', '4:3', '3:2', '16:9', '21:9'];
+    const PHOTO_LONG = 2388;
+    const ratioParts = r => { const [l, s] = String(r).split(':').map(Number); return { l, s }; };
+    const ratioShort = (r, long) => { const { l, s } = ratioParts(r); return Math.round(long * s / l); };
+    const PHOTO_FRAMES = {};
+    RATIOS.forEach(r => {
+      const short = r === '16:9' ? 1346 : ratioShort(r, PHOTO_LONG); // 16:9 keeps its calibrated value
+      const off = (C - short) / 2, edge = (C - PHOTO_LONG) / 2;
+      PHOTO_FRAMES[r] = {
+        landscape: { x: edge, y: off, w: PHOTO_LONG, h: short },
+        portrait:  { x: off, y: edge, w: short, h: PHOTO_LONG },
+      };
+    });
     const CROP4_SCALE = 1920 / 2388;
     const SIG_W = 1194, SIG_H = 106;
     const FONT_SIZE = 18.48 / CROP4_SCALE;
@@ -524,7 +532,7 @@ class Component extends DCLogic {
     const PAIR_W = OUTPUT_W * 2;
     const OUTPUT_EDGE = 45;
     function centeredRect(cx, cy, w, h) { return { x: cx - w / 2, y: cy - h / 2, w, h }; }
-    function getPhotoFrame(item) { return PHOTO_FRAMES[item.ratio || '16:9'][item.orient1]; }
+    function getPhotoFrame(item) { return (PHOTO_FRAMES[item.ratio] || PHOTO_FRAMES['16:9'])[item.orient1]; }
     function fitCrop(ph, outW, outH) {
       const scale = Math.min((outW - OUTPUT_EDGE * 2) / ph.w, (outH - OUTPUT_EDGE * 2) / ph.h);
       return centeredRect(ph.x + ph.w / 2, ph.y + ph.h / 2, outW / scale, outH / scale);
@@ -657,7 +665,10 @@ class Component extends DCLogic {
       }
     }
     function loadSignaturePNG(file) {
-      if (file.type && file.type !== 'image/png') return;
+      if (!(file.type === 'image/png' || /\.png$/i.test(file.name))) {
+        showStatusTip(btnSigPngMode, 'Signature must be a PNG', 'error');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
@@ -788,6 +799,7 @@ class Component extends DCLogic {
     });
     sigPngInput.addEventListener('change', e => {
       const file = e.target.files?.[0];
+      e.target.value = '';
       if (!file) return;
       loadSignaturePNG(file);
     });
@@ -909,9 +921,10 @@ class Component extends DCLogic {
       }
       return new Promise((resolve, reject) => {
         const img = new Image();
+        const url = URL.createObjectURL(blob);
         img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error(isDNG(file) ? `DNG needs Safari: ${file.name}` : `Load failed: ${file.name}`));
-        img.src = URL.createObjectURL(blob);
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(isDNG(file) ? `DNG needs Safari: ${file.name}` : `Load failed: ${file.name}`)); };
+        img.src = url;
       });
     }
     async function getShotDate(file) {
@@ -974,40 +987,47 @@ class Component extends DCLogic {
     }
 
     // ── Ingest ────────────────────────────────────────────────
+    const pendingBatches = [];
+    const LOAD_TIMEOUT_MS = 45000;
+    const withTimeout = (p, ms, name) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`Timed out: ${name}`)), ms))]);
     function ingest(files) {
-      if (ingesting) return;
-      const arr = Array.from(files).filter(f => /\.(jpe?g|png|heic|heif|dng)$/i.test(f.name) || f.type.startsWith('image/'));
-      if (!arr.length) return;
+      const arr = Array.from(files || []).filter(f => /\.(jpe?g|png|heic|heif|dng)$/i.test(f.name) || (f.type || '').startsWith('image/'));
+      if (!arr.length) {
+        if (files && files.length) queueStatus.textContent = 'No supported images selected';
+        return;
+      }
+      if (ingesting) { pendingBatches.push(arr); return; }
       ingesting = true;
       let n = 0;
-      let loaded = 0;
+      const results = new Array(arr.length);
       buildUploadList(arr);
       showUploadProgress(0, arr.length);
       arr.forEach((file, i) => {
         setUploadItem(i, 'loading');
-        Promise.all([fileToImage(file), getShotDate(file)])
+        withTimeout(Promise.all([fileToImage(file), getShotDate(file)]), LOAD_TIMEOUT_MS, file.name)
           .then(([img, shotDate]) => {
             const orient1 = img.width >= img.height ? 'landscape' : 'portrait';
-            queue.push({
+            results[i] = {
               file, name: file.name, img, shotDate, sigPos: 'br', orient1,
-              ratio: '16:9', rotation: 0, flipH: false, flipV: false,
+              ratio: '16:9', rotation: 0, fineRotation: 0, flipH: false, flipV: false,
               view: { zoom: 1, x: 0, y: 0 },
-            });
-            loaded++;
+            };
             setUploadItem(i, 'done');
           })
           .catch(e => { console.warn(e.message); setUploadItem(i, 'error'); })
           .finally(() => {
             n++;
             showUploadProgress(n, arr.length);
-            if (n === arr.length) {
-              rebuildRows();
-              ingesting = false;
-              queueStatus.textContent = loaded
-                ? `${loaded}/${arr.length} loaded · ${queue.length} proof${queue.length > 1 ? 's' : ''} ready`
-                : 'No supported images loaded';
-              window.setTimeout(hideUploadProgress, 650);
-            }
+            if (n !== arr.length) return;
+            const added = results.filter(Boolean);
+            queue.push(...added);
+            rebuildRows();
+            ingesting = false;
+            queueStatus.textContent = added.length
+              ? `${added.length}/${arr.length} loaded · ${queue.length} proof${queue.length > 1 ? 's' : ''} ready`
+              : 'No supported images loaded';
+            window.setTimeout(() => { if (!ingesting) hideUploadProgress(); }, 650);
+            if (pendingBatches.length) ingest(pendingBatches.shift());
           });
       });
     }
@@ -1039,6 +1059,7 @@ class Component extends DCLogic {
     }
 
     // ── Build rows (Swiss 2×2) ────────────────────────────────
+    const fmtAngle = d => `${d > 0 ? '+' : ''}${Number(d).toFixed(1)}°`;
     function rebuildRows() {
       rowsWrap.innerHTML = '';
       queue.forEach((item, i) => {
@@ -1064,8 +1085,8 @@ class Component extends DCLogic {
             </div>
             <div class="field">
               <span class="field-lbl">Ratio</span>
-              <div class="orient-row">
-                ${['16:9', '3:2'].map(r => `<button class="ratio-btn${item.ratio === r ? ' on' : ''}" type="button" data-ratio="${r}">${r}</button>`).join('')}
+              <div class="ratio-row">
+                ${RATIOS.map(r => `<button class="ratio-btn${item.ratio === r ? ' on' : ''}" type="button" data-ratio="${r}">${r}</button>`).join('')}
               </div>
             </div>
             <div class="field">
@@ -1074,6 +1095,11 @@ class Component extends DCLogic {
                 <button class="transform-btn" type="button" data-transform="rotate" title="Rotate 90 degrees" aria-label="Rotate 90 degrees">↻ 90°</button>
                 <button class="transform-btn${item.flipH ? ' on' : ''}" type="button" data-transform="flip-h" title="Mirror horizontally" aria-label="Mirror horizontally">↔ H</button>
                 <button class="transform-btn${item.flipV ? ' on' : ''}" type="button" data-transform="flip-v" title="Mirror vertically" aria-label="Mirror vertically">↕ V</button>
+              </div>
+              <div class="angle-row">
+                <span class="angle-lbl">Angle</span>
+                <button class="angle-val" type="button" title="Reset to 0°">${fmtAngle(item.fineRotation || 0)}</button>
+                <input class="angle-range" type="range" min="-45" max="45" step="0.5" value="${item.fineRotation || 0}" aria-label="Fine rotation angle">
               </div>
             </div>
             <button class="dl-btn" type="button">Export set</button>
@@ -1116,6 +1142,17 @@ class Component extends DCLogic {
           item.view.x = 0; item.view.y = 0;
           clampView(item); renderRow(i);
         }));
+        const angleRange = meta.querySelector('.angle-range');
+        const angleVal = meta.querySelector('.angle-val');
+        const setAngle = deg => {
+          const item = queue[i];
+          item.fineRotation = Math.max(-45, Math.min(45, Number(deg) || 0));
+          angleRange.value = item.fineRotation;
+          angleVal.textContent = fmtAngle(item.fineRotation);
+          clampView(item); scheduleRender(i);
+        };
+        angleRange.addEventListener('input', e => setAngle(e.target.value));
+        angleVal.addEventListener('click', () => setAngle(0));
         meta.querySelector('.dl-btn').addEventListener('click', () => downloadRow(i));
         const rmBtn = meta.querySelector('.rm-btn');
         let rmArmed = false, rmTimer = null;
@@ -1185,17 +1222,28 @@ class Component extends DCLogic {
         height: quarterTurn ? item.img.width : item.img.height,
       };
     }
+    // Scale + clamped pan so the (90°-turned, then finely rotated) image always covers a w×h frame.
+    function coverGeom(item, w, h, zoom, x, y) {
+      const dims = getRenderDimensions(item);
+      const t = (item.fineRotation || 0) * Math.PI / 180;
+      const cos = Math.cos(t), sin = Math.sin(t);
+      const ac = Math.abs(cos), as = Math.abs(sin);
+      const bw = w * ac + h * as, bh = w * as + h * ac;
+      const sc = Math.max(bw / dims.width, bh / dims.height) * zoom;
+      const slackU = Math.max(0, (dims.width * sc - bw) / 2);
+      const slackV = Math.max(0, (dims.height * sc - bh) / 2);
+      let u = x * cos + y * sin, v = -x * sin + y * cos;
+      u = Math.min(slackU, Math.max(-slackU, u));
+      v = Math.min(slackV, Math.max(-slackV, v));
+      return { sc, t, x: u * cos - v * sin, y: u * sin + v * cos };
+    }
     function clampView(item) {
       const v = item.view;
       if (!v || !item.img) return;
       v.zoom = Math.min(ZOOM_MAX, Math.max(1, v.zoom));
       const ph = getPhotoFrame(item);
-      const dims = getRenderDimensions(item);
-      const sc = Math.max(ph.w / dims.width, ph.h / dims.height) * v.zoom;
-      const maxX = (dims.width * sc - ph.w) / 2;
-      const maxY = (dims.height * sc - ph.h) / 2;
-      v.x = Math.min(maxX, Math.max(-maxX, v.x));
-      v.y = Math.min(maxY, Math.max(-maxY, v.y));
+      const g = coverGeom(item, ph.w, ph.h, v.zoom, v.x, v.y);
+      v.x = g.x; v.y = g.y;
     }
     const renderQueued = new Set();
     function scheduleRender(i) {
@@ -1365,7 +1413,7 @@ class Component extends DCLogic {
       const c4cv = row.querySelector('.c4-cv');
       c4cv.classList.toggle('portrait', item.orient1 === 'portrait');
       c4cv.classList.toggle('landscape', item.orient1 !== 'portrait');
-      c4cv.classList.toggle('ratio-3-2', item.ratio === '3:2');
+      c4cv.style.width = item.orient1 === 'portrait' ? `${(c4src.width / c4src.height) * 100}%` : '';
       c4cv.width = c4src.width; c4cv.height = c4src.height;
       c4cv.getContext('2d').drawImage(c4src, 0, 0);
     }
@@ -1494,7 +1542,7 @@ class Component extends DCLogic {
     const CONTENT_LONG = 1920;
     function masterContentOut(master, item) {
       const ph = getPhotoFrame(item);
-      const contentShort = item.ratio === '3:2' ? 1280 : 1080;
+      const contentShort = ratioShort(RATIOS.includes(item.ratio) ? item.ratio : '16:9', CONTENT_LONG);
       const ow = item.orient1 === 'portrait' ? contentShort : CONTENT_LONG;
       const oh = item.orient1 === 'portrait' ? CONTENT_LONG : contentShort;
       const out = document.createElement('canvas');
@@ -1506,16 +1554,12 @@ class Component extends DCLogic {
     }
     function coverImg(ctx, item, x, y, w, h) {
       const { img, view } = item;
-      const dims = getRenderDimensions(item);
-      const zoom = view ? view.zoom : 1;
-      const sc = Math.max(w / dims.width, h / dims.height) * zoom;
-      const sw = dims.width * sc, sh = dims.height * sc;
-      const maxX = (sw - w) / 2, maxY = (sh - h) / 2;
-      const ox = view ? Math.min(maxX, Math.max(-maxX, view.x)) : 0;
-      const oy = view ? Math.min(maxY, Math.max(-maxY, view.y)) : 0;
+      const g = coverGeom(item, w, h, view ? view.zoom : 1, view ? view.x : 0, view ? view.y : 0);
+      const sc = g.sc;
       ctx.save();
       ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-      ctx.translate(x + w / 2 + ox, y + h / 2 + oy);
+      ctx.translate(x + w / 2 + g.x, y + h / 2 + g.y);
+      ctx.rotate(g.t);
       ctx.scale(item.flipH ? -1 : 1, item.flipV ? -1 : 1);
       ctx.rotate(item.rotation * Math.PI / 180);
       ctx.drawImage(img, -img.width * sc / 2, -img.height * sc / 2, img.width * sc, img.height * sc);
