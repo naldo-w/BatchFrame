@@ -499,7 +499,9 @@ class Component extends DCLogic {
         portrait:  { x: off, y: edge, w: short, h: PHOTO_LONG },
       };
     });
-    const CROP4_SCALE = 1920 / 2388;
+    const CONTENT_LONG = 1920;
+    // Crop 04 scales the 2388px photo-frame long edge to CONTENT_LONG; keeps the signature proportional.
+    const CROP4_SCALE = CONTENT_LONG / 2388;
     const SIG_W = 1194, SIG_H = 106;
     const FONT_SIZE = 18.48 / CROP4_SCALE;
     const SIG_EDGE = 37 / CROP4_SCALE;
@@ -1539,7 +1541,6 @@ class Component extends DCLogic {
       c3.getContext('2d').drawImage(pair, OUTPUT_W, 0, OUTPUT_W, OUTPUT_H, 0, 0, OUTPUT_W, OUTPUT_H);
       return [c1, c2, c3];
     }
-    const CONTENT_LONG = 1920;
     function masterContentOut(master, item) {
       const ph = getPhotoFrame(item);
       const contentShort = ratioShort(RATIOS.includes(item.ratio) ? item.ratio : '16:9', CONTENT_LONG);
